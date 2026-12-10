@@ -26,3 +26,7 @@ docs/
 prompts/
 
 scripts/
+
+# Course submission instructions (local only)
+final_submission_instructions.md
+ic2s2_submission_instructions.md

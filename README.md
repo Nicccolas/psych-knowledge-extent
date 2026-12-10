@@ -1,145 +1,72 @@
-# Science Network Evolution
+# Publication growth and the semantic breadth of psychology, 2001–2024
 
-This repository supports a research project, developed for MACS 40123, that uses OpenAlex titles and abstracts to study how the semantic breadth of a scientific field changes as its publication volume grows.
+This repository holds the code for a study of whether a scientific field's research spreads over a wider range of subjects as the field publishes more. The case is psychology, whose output of journal articles grew fivefold between 2001 and 2024. Titles and abstracts from OpenAlex are embedded as vectors, and the breadth of each year's research is measured in that space.
 
-> How does the semantic breadth of research change as publication volume grows within a scientific field, and how do shifts in thematic composition accompany this relationship?
+> To what extent does the semantic breadth of a scientific field keep pace with the growth of its publications, and how much of the result can shifts in its thematic composition explain?
 
-The planned analysis embeds titles and abstracts with a scientific document-embedding model (SPECTER2, provisional), measures annual knowledge extent (KE) in fixed-size resampled paper sets, fits shared thematic clusters, and relates annual KE growth to publication growth with time-series models.
+- **RQ1 (reach).** How does each year's *knowledge extent* (KE) change as output grows? KE is the largest distance from a paper to the centre of a 1,000-paper sample, computed in 1,000 random samples per year (Hao et al., 2026). Fixed-size samples keep larger years from winning mechanically.
+- **RQ2 (composition).** How does the mix of research themes change, and how much of the change in KE does that shift explain?
 
-## Project documentation
+## Main results
 
-| File | Purpose |
+- **Reach did not keep pace.** Output grew fivefold, but median KE changed by −1.4% between 2001–03 and 2022–24, and year-to-year changes in KE show no clear relationship with growth in output.
+- **The theme mix shifted, but that did not change reach.** k-means on the embeddings finds seven stable themes. Research on well-being, stress and personality and on learning, teaching and teams grew. Psychoanalysis and theory, child and family development, and language and reading shrank. Holding the mix fixed changes KE by less than one log point.
+- **The field moved and concentrated inside a stable edge.** These analyses were added after the KE results. The centre of each year's papers moved steadily away from where it stood in 2001–03, by about 15% of KE by 2022–24, in the same direction in every subfield. Inside the unchanged edge, papers became more alike: distances to the centre below the top fell by about 5%, nearest neighbours are 7.7% closer, crowded papers more than tripled, and variation runs along 12% fewer independent directions. Abstract length does not explain this. Most of the change is gradual, with a break in 2019–21.
+- **Not an artifact of citation training.** SciBERT, the same encoder without SPECTER2's citation training, shows the same contraction, drift and crowding. Where it differs, the cause is abstracts in other languages that OpenAlex tags as English (1% of papers in 2001, 6% in 2024). SPECTER2's results are unchanged when those papers are removed.
+
+## Analysis notebooks
+
+These four notebooks produce the results above. Each imports the modules in `src/` and writes figures and tables to `outputs/`.
+
+| Notebook | What it does |
 | --- | --- |
-| [`docs/research_design.md`](docs/research_design.md) | Canonical research proposal: questions, data, KE procedure, clustering, time-series analysis, limitations, timeline |
-| [`docs/ideas_backlog.md`](docs/ideas_backlog.md) | Extensions to keep in view: nearest-neighbour composition, sliding 3-year windows, journal-based labels, validation ideas, the earlier citation-network question |
-| [`docs/decision_log.md`](docs/decision_log.md) | Open and settled analytic decisions, with dates and reasons |
-| [`docs/data_strategy.md`](docs/data_strategy.md) | Storage and compute budget; OpenAlex API vs AWS collection routes |
-| [`docs/literature.md`](docs/literature.md) | How each cited work informs the project |
-| [`CLAUDE.md`](CLAUDE.md) | Conventions and constraints for AI coding agents |
+| [`field_ke.ipynb`](field_ke.ipynb) | RQ1: annual KE beside output, the papers that set the maximum (including a publisher sentence that moved one journal's abstracts to the edge), robustness checks, maps of the space |
+| [`themes_composition.ipynb`](themes_composition.ipynb) | RQ2: seven k-means themes, their shares and positions, KE at a fixed theme mix, and the design's checks |
+| [`retrospective_analysis.ipynb`](retrospective_analysis.ipynb) | Added after the KE results (exploratory): drift of the yearly centre, spread vs drift, subfield shift-share, distance quantiles, a length check, effective dimensions, crowding, rotation of the main axes |
+| [`citation_check.ipynb`](citation_check.ipynb) | Repeats the main measures with SciBERT, the same encoder without SPECTER2's citation training |
 
-Course assignment notebooks are named `WeekN_notebook.ipynb` (for example, `Week1_notebook.ipynb`).
+Course notebooks (`Week1_notebook.ipynb`, `Week2_notebook.ipynb`, `Week7_notebook.ipynb`, `eda.ipynb`) and early explorations (`exploratory_analysis.ipynb`, `pilot_theme_mix.ipynb`) document the data collection, model choice and exploratory analysis.
 
-The project began with a different question about deep-learning methods and cross-disciplinary citation networks. The API extractor's citation tables come from that phase; the question is parked in the ideas backlog.
+## Data and pipeline
 
-## Current status
+| Step | Module | Output (in `data/`, not tracked) |
+| --- | --- | --- |
+| Yearly counts of psychology journal articles (OpenAlex field 32) | `src/openalex_counts.py` | `data/counts/` |
+| One seeded random sample of 10,000 journal articles with abstracts per year (240,000 papers) | `src/openalex_pool.py` | `data/pool/` |
+| Exclusion of duplicates, boilerplate and very short abstracts | `src/ke_eligibility.py` | `data/ke/` |
+| SPECTER2 (proximity adapter) vectors of title and abstract; SciBERT for the check | `src/embeddings.py`, `src/embed_pool.py` | `data/embeddings/` |
+| KE draws, fixed-mix draws, summaries | `src/knowledge_extent.py` | `data/ke/`, `data/themes/` |
+| Themes and composition | `src/theme_mix.py` | `data/themes/` |
+| Retrospective measures | `src/retrospective.py` | `data/retrospective/` |
 
-The repository currently contains:
+Other modules collect the topic-stratified sample (`src/openalex_topic_sample.py`) and monthly counts (`src/openalex_monthly_counts.py`). `api_test/extract.py` holds the shared OpenAlex helpers. `athena_pilot/` is a small AWS Athena test of the OpenAlex snapshot.
 
-- A reusable OpenAlex API extractor for balanced yearly samples.
-- Saved 2024 and 2013–2016 API samples.
-- An exploratory notebook for abstract vectorization and similarity analysis.
-- A reproducible Conda environment for text, statistical, and network analysis.
-- A bounded AWS Athena/S3 technical pilot for the OpenAlex Parquet snapshot.
+The data are not in this repository: the pool and the vectors take several gigabytes, and OpenAlex changes over time. Every pull saves a `metadata.json` with its settings and dates. The course repository holds a copy of the analysis notebooks together with the data they need, so they run without an OpenAlex key.
 
-The saved API data are research-development samples, not complete yearly cohorts. Their raw JSON contains the primary taxonomy hierarchy, but the saved CSVs predate the explicit field, subfield, and domain columns now produced by `extract.py`; the notebook temporarily reconstructs those columns in memory. The Athena work is also a small technical pilot rather than a complete Psychology dataset.
-
-## Quick start
-
-Create and activate the Conda environment:
+## Reproducing
 
 ```bash
-conda env create --file environment.yml
+conda env create -f environment.yml          # Python 3.12, conda-forge; see ENVIRONMENT.md
 conda activate macs40123
+export OPENALEX_API_KEY=...                  # free key; never stored in files
+
+python3 -m src.openalex_counts --field 32 --min-year 1980 --max-year 2025 --output data/counts/psychology_field32
+python3 -m src.openalex_pool --field 32 --min-year 2001 --max-year 2024 --output data/pool/psychology_field32
+python3 -m src.ke_eligibility --pool data/pool/psychology_field32/pool.parquet --output data/ke/psychology_field32
+python3 -m src.embed_pool --pool data/pool/psychology_field32/pool.parquet --output data/embeddings/specter2_proximity
+python3 -m src.embed_pool --pool data/pool/psychology_field32/pool.parquet --output data/embeddings/scibert --model scibert
+
+jupyter lab   # then run field_ke, themes_composition, retrospective_analysis, citation_check
 ```
 
-Start Jupyter from the repository root:
+Random seeds are fixed for every sample, draw and clustering. The notebooks cache their draws in `data/` and reuse them only when the papers, vectors and settings match.
+
+The offline tests run without network access:
 
 ```bash
-jupyter lab
+python3 -m unittest api_test.test_extract src.test_openalex_counts src.test_openalex_pool src.test_embeddings src.test_embed_pool src.test_theme_mix src.test_openalex_topic_sample src.test_ke_eligibility src.test_knowledge_extent src.test_openalex_monthly_counts src.test_retrospective
 ```
 
-Open `exploratory_analysis.ipynb` and select the `Python (macs40123)` kernel. See [`ENVIRONMENT.md`](ENVIRONMENT.md) for package details and exact Apple Silicon recreation instructions.
+## Interpretation limits
 
-To collect an API sample before analysis, follow [`api_test/README.md`](api_test/README.md). For example:
-
-```bash
-export OPENALEX_API_KEY="your-key"
-python3 api_test/extract.py \
-  --min-year 2013 --max-year 2016 \
-  --size 200 \
-  --output api_test/data_2013_2016
-```
-
-## Repository guide
-
-### Research and environment files
-
-| Path | Purpose |
-| --- | --- |
-| `README.md` | Project overview, workflow, and repository guide |
-| `ENVIRONMENT.md` | Environment setup and explanation of package choices |
-| `environment.yml` | Reproducible cross-platform Conda environment using conda-forge |
-| `conda-osx-arm64.lock.txt` | Exact package/build list for Apple Silicon macOS |
-| `Week1_notebook.ipynb` | Week 1 assignment: literature review on distance/similarity metrics, embedding tests, reflection |
-| `exploratory_analysis.ipynb` | Text cleaning, count vectors, TF-IDF, sentence embeddings, similarity, and early network-analysis exploration |
-
-### API extraction
-
-| Path | Purpose |
-| --- | --- |
-| `api_test/README.md` | Complete usage guide for the API extractor |
-| `api_test/extract.py` | Samples OpenAlex works, reconstructs abstracts, flattens primary taxonomy, and builds citation tables |
-| `api_test/test_extract.py` | Offline automated tests using simulated API responses |
-| `api_test/data/` | Saved 50-paper English-article sample from 2024; its CSV uses the earlier 19-column format |
-| `api_test/data_2013_2016/` | Saved 800-paper sample with 200 English-language articles from each year, 2013–2016; its CSV uses the earlier format |
-
-Each saved API data directory contains:
-
-| File | Purpose |
-| --- | --- |
-| `works.csv` | Analysis-ready paper metadata; new extractions include explicit primary taxonomy columns |
-| `works_raw.json` | Selected nested OpenAlex records retained for provenance and later transformations |
-| `citation_edges.csv` | Directed `citing work → cited work` edge list |
-| `citation_nodes.csv` | Sampled works and external referenced-work endpoints |
-| `metadata.json` | Extraction parameters, timestamps, validation counts, missingness, and API cost |
-
-### Athena/S3 pilot
-
-| Path | Purpose |
-| --- | --- |
-| `athena_pilot/README.md` | Provenance, AWS resources, costs, query IDs, results, and reproduction notes for the bounded pilot |
-| `athena_pilot/source.sql` | Athena table definition for nested OpenAlex Parquet works |
-| `athena_pilot/partitions.sql` | Registration of the five selected update-date partitions |
-| `athena_pilot/cohort_count.sql` | Count query for 2015 primary-field Psychology works |
-| `athena_pilot/source_counts.sql` | Counts validating the bounded source data |
-| `athena_pilot/nested_fields_check.sql` | Readability checks for nested references, topics, authorships, and abstract data |
-
-## Data workflow
-
-```text
-OpenAlex API
-    │
-    ├── works_raw.json       nested source records and provenance
-    ├── works.csv            analysis-ready paper metadata
-    ├── citation_edges.csv   directed citation relationships
-    └── citation_nodes.csv   sampled and external work IDs
-             │
-             ▼
-exploratory_analysis.ipynb
-    ├── abstract cleaning
-    ├── count and TF-IDF representations
-    ├── sentence embeddings
-    ├── similarity comparisons
-    └── later community and disciplinary-mixing analysis
-```
-
-The extractor uses canonical OpenAlex IDs as relational keys. `works.csv.openalex_id` joins sampled paper metadata to citation-edge `Source` and `Target` values. Referenced works outside the sample remain ID-only nodes unless their metadata is fetched separately.
-
-## Methodological notes
-
-- API extractions are balanced samples with up to the requested number of papers per year; they do not preserve the actual yearly publication distribution.
-- OpenAlex's `language` value describes title and abstract metadata, not necessarily full-text language.
-- The current CSV taxonomy represents the single `primary_topic` hierarchy. It does not represent all secondary OpenAlex topic assignments.
-- An edge points from the citing work to the cited work. The extractor collects outgoing references only; it does not fetch incoming citations or recursively expand external works.
-- Field-to-field citation analysis requires taxonomy metadata for both endpoints. Initially this is available only for edges whose source and target are both sampled works.
-- OpenAlex metadata and citation counts change over time. Preserve `works_raw.json` and `metadata.json` with research outputs for reproducibility.
-
-## Validation
-
-Run the offline extractor tests from the repository root:
-
-```bash
-python3 -m unittest api_test.test_extract -v
-```
-
-The tests do not call OpenAlex or overwrite the saved datasets. They check paging, multi-year sampling, filters, taxonomy flattening, citation relationships, checkpoints, duplicate IDs, and missing values.
+KE and the other measures describe semantic dispersion of titles and abstracts in one embedding space, in fixed-size samples. They do not measure the amount, novelty or quality of knowledge. The themes are retrospective categories found by clustering. The study describes one field in one database, whose share of articles with abstracts rose from 62% to 87% over the period. The associations it reports are not causal.
