@@ -108,5 +108,24 @@ class EligibilityTests(unittest.TestCase):
         self.assertEqual(theme_mix.ke_eligible(pool).tolist(), [True, False, False, False, False])
 
 
+class CachedKMeansTests(unittest.TestCase):
+    def test_fits_are_cached_and_reused_only_for_the_same_inputs(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        rng = np.random.default_rng(0)
+        X = np.vstack([rng.normal(size=(40, 3)), rng.normal(size=(40, 3)) + 8]).astype(np.float32)
+        ids = [f"W{i}" for i in range(80)]
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "labels.parquet"
+            labels = theme_mix.cached_kmeans(X, ids, [(2, 1), (2, 2), (3, 1)], out, n_init=3)
+            self.assertEqual(list(labels.columns), ["k2_s1", "k2_s2", "k3_s1"])
+            self.assertEqual(labels.index.tolist(), ids)
+            self.assertEqual(labels["k2_s1"].nunique(), 2)
+            again = theme_mix.cached_kmeans(X, ids, [(2, 1), (2, 2), (3, 1)], out, n_init=3)
+            pd.testing.assert_frame_equal(labels, again)
+            moved = theme_mix.cached_kmeans(X + 1, ids, [(2, 1)], out, n_init=3)
+            self.assertEqual(list(moved.columns), ["k2_s1"])
+
+
 if __name__ == "__main__":
     unittest.main()

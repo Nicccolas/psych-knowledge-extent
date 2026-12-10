@@ -11,6 +11,9 @@ growth-KE relationship: each year contributes one median.
 
 `cumulative_draws` is an exploratory comparison, not the project's KE: the same statistics on
 samples of all papers published from the first year up to year t (see its docstring).
+
+`fixed_mix_draws` is the composition-standardized KE of the design (RQ2): draws that fill fixed
+quotas per theme (or subfield) from each year's papers (decision log, 2026-12-10).
 """
 import hashlib
 import json
@@ -27,6 +30,7 @@ DRAW_SIZE = 1_000
 EARLY, LATE = (2001, 2003), (2022, 2024)  # windows for the whole-period elasticity
 CUMULATIVE_SEED = 20261127  # cumulative KE draws (exploratory comparison in field_ke.ipynb)
 STATISTICS = ("ke_max", "ke_p95", "ke_max_l2", "ke_p95_l2")
+THEME_SEED = 20261210  # fixed-mix draws (decision log, 2026-12-10); purpose 1 = 2001-03 mix, 2 = 2022-24 mix, 3 = subfields
 
 
 def load_year(embedding_dir, year, eligible_ids, replace=None):
@@ -244,6 +248,98 @@ def cumulative_draws(embedding_dir, eligibility, years, weights, output=None, n_
                             "newest_share": "share of the draw's papers published in year t"},
                 rng=f"numpy.random.default_rng([{seed}, year]); per draw, multinomial split of the draw over the years "
                     "up to t with probabilities proportional to `weights`, then choice without replacement within each year")
+    return draws
+
+
+def diameters(X, draws):
+    """Per draw: the largest distance between two of its papers (no centre involved)."""
+    out = np.empty(len(draws))
+    for d, rows in enumerate(draws):
+        sample = X[rows].astype(np.float64, copy=False)
+        sq = (sample ** 2).sum(axis=1)
+        out[d] = np.sqrt(max((sq[:, None] + sq[None, :] - 2 * sample @ sample.T).max(), 0.0))
+    return out
+
+
+def quota_draw_indices(groups, quotas, year, n_draws=N_DRAWS, seed=THEME_SEED, purpose=1):
+    """n_draws rows of sum(quotas) distinct indices into `groups`, with exactly quotas[g] papers from each
+    group g, drawn uniformly within groups. numpy.random.default_rng([seed, purpose, year])."""
+    groups = np.asarray(groups)
+    pools = {g: np.flatnonzero(groups == g) for g in quotas}
+    for g, need in quotas.items():
+        if len(pools[g]) < need:
+            raise RuntimeError(f"{year}: group {g!r} has {len(pools[g])} papers, a draw needs {need}")
+    rng = np.random.default_rng([seed, purpose, year])
+    return np.stack([np.concatenate([rng.choice(pools[g], size=need, replace=False)
+                                     for g, need in quotas.items() if need]) for _ in range(n_draws)])
+
+
+def labels_fingerprint(labels):
+    """SHA-256 of a Series of group labels indexed by openalex_id (sorted by id)."""
+    labels = labels.sort_index()
+    text = "\n".join(f"{i}\t{g}" for i, g in zip(labels.index.astype(str), labels.astype(str)))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def fixed_mix_draws(embedding_dir, eligibility, years, labels, quotas, purpose, output=None, n_draws=N_DRAWS,
+                    seed=THEME_SEED, diameter=False):
+    """Composition-standardized (fixed-mix) KE: for each year, n_draws draws that fill `quotas` (group -> papers)
+    from that year's eligible papers, using `labels` (a Series of groups indexed by openalex_id that covers every
+    eligible paper). Same statistics as the annual draws (max and 95th percentile of the distance to the draw's own
+    centroid), plus the diameter if asked. Saved and reused like field_draws."""
+    eligible = eligibility.loc[eligibility["ke_eligible"]]
+    missing = set(eligible["openalex_id"].astype(str)) - set(labels.index.astype(str))
+    if missing:
+        raise RuntimeError(f"{len(missing)} eligible papers have no group label")
+    config = {"kind": "fixed_mix", "embedding_dir": str(embedding_dir), "years": [int(min(years)), int(max(years))],
+              "n_draws": n_draws, "draw_size": int(sum(quotas.values())), "seed": seed, "purpose": purpose,
+              "quotas": {str(g): int(n) for g, n in quotas.items()}, "diameter": diameter,
+              "labels_sha256": labels_fingerprint(labels.loc[eligible["openalex_id"]]),
+              "eligible_ids_sha256": ids_fingerprint(eligible["openalex_id"]),
+              "embedding_metadata_updated": json.loads(
+                  (Path(embedding_dir) / "metadata.json").read_text())["updated_at_utc"]}
+    saved = _saved_draws(output, config)
+    if saved is not None:
+        return saved
+    frames = []
+    for year in years:
+        X, ids = load_year(embedding_dir, year, set(eligible.loc[eligible["publication_year"] == year, "openalex_id"]))
+        draws = quota_draw_indices(labels.loc[ids].to_numpy(), quotas, year, n_draws, seed, purpose)
+        ke_max, ke_p95, farthest = distance_stats(X, draws)
+        frame = pd.DataFrame({"year": year, "draw": np.arange(n_draws), "eligible": len(X), "ke_max": ke_max,
+                              "ke_p95": ke_p95, "farthest_id": ids[farthest]})
+        if diameter:
+            frame["diameter"] = diameters(X, draws)
+        frames.append(frame)
+    draws = pd.concat(frames, ignore_index=True)
+    _save_draws(output, draws, config,
+                statistics={"ke_max": "max distance to the draw's mean centroid (fixed-mix KE)",
+                            "ke_p95": "95th percentile of the draw's distances", "diameter": "largest pairwise distance"},
+                rng=f"numpy.random.default_rng([{seed}, {purpose}, year]); quotas filled by choice without replacement "
+                    "within each group, groups in the order of `quotas`")
+    return draws
+
+
+def draw_diameters(embedding_dir, eligibility, years, output=None, n_draws=N_DRAWS):
+    """The diameter of each of the annual KE draws (same draws as field_draws), with their KE for checking."""
+    eligible = eligibility.loc[eligibility["ke_eligible"]]
+    config = {"kind": "diameter", "embedding_dir": str(embedding_dir), "years": [int(min(years)), int(max(years))],
+              "n_draws": n_draws, "draw_size": DRAW_SIZE, "seed": SEED,
+              "eligible_ids_sha256": ids_fingerprint(eligible["openalex_id"]),
+              "embedding_metadata_updated": json.loads(
+                  (Path(embedding_dir) / "metadata.json").read_text())["updated_at_utc"]}
+    saved = _saved_draws(output, config)
+    if saved is not None:
+        return saved
+    frames = []
+    for year in years:
+        X, _ = load_year(embedding_dir, year, set(eligible.loc[eligible["publication_year"] == year, "openalex_id"]))
+        draws = draw_indices(len(X), year, n_draws)
+        ke_max, _, _ = distance_stats(X, draws)
+        frames.append(pd.DataFrame({"year": year, "draw": np.arange(n_draws), "ke_max": ke_max,
+                                    "diameter": diameters(X, draws)}))
+    draws = pd.concat(frames, ignore_index=True)
+    _save_draws(output, draws, config, statistics={"diameter": "largest pairwise distance in the annual KE draw"})
     return draws
 
 

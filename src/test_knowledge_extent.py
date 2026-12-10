@@ -207,5 +207,53 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual(len(frame), 23)
 
 
+class FixedMixTests(unittest.TestCase):
+    def test_quota_draws_hit_their_quotas_and_are_seeded(self):
+        groups = np.repeat(["a", "b", "c"], [30, 20, 10])
+        quotas = {"a": 5, "b": 3, "c": 2}
+        draws = ke.quota_draw_indices(groups, quotas, 2001, n_draws=20)
+        self.assertEqual(draws.shape, (20, 10))
+        for row in draws:
+            self.assertEqual(len(set(row)), 10)
+            self.assertEqual(pd.Series(groups[row]).value_counts().to_dict(), quotas)
+        np.testing.assert_array_equal(draws, ke.quota_draw_indices(groups, quotas, 2001, n_draws=20))
+        self.assertFalse(np.array_equal(draws, ke.quota_draw_indices(groups, quotas, 2001, n_draws=20, purpose=2)))
+        with self.assertRaisesRegex(RuntimeError, "group 'c' has 10 papers"):
+            ke.quota_draw_indices(groups, {"c": 11}, 2001, n_draws=1)
+
+    def test_diameter_of_a_known_sample(self):
+        X = np.array([[0.0, 0.0], [3.0, 4.0], [1.0, 1.0]])
+        np.testing.assert_allclose(ke.diameters(X, np.array([[0, 1, 2], [0, 2, 2]])), [5.0, np.sqrt(2)])
+
+    def test_fixed_mix_draws_use_labels_and_cache(self):
+        with TemporaryDirectory() as directory:
+            eligibility = fake_embeddings(directory)
+            eligible = eligibility.loc[eligibility["ke_eligible"], "openalex_id"]
+            labels = pd.Series(np.where(np.arange(len(eligible)) % 3 == 0, "x", "y"), index=eligible.to_numpy())
+            out = Path(directory) / "fixed.parquet"
+            draws = ke.fixed_mix_draws(directory, eligibility, [2001, 2002], labels, {"x": 6, "y": 14}, purpose=1,
+                                       output=out, n_draws=15, diameter=True)
+            self.assertEqual(len(draws), 30)
+            self.assertTrue((draws["diameter"] >= draws["ke_max"]).all())   # the diameter is at least the radius
+            self.assertTrue((draws["diameter"] <= 2 * draws["ke_max"] + 1e-9).all())
+            again = ke.fixed_mix_draws(directory, eligibility, [2001, 2002], labels, {"x": 6, "y": 14}, purpose=1,
+                                       output=out, n_draws=15, diameter=True)
+            pd.testing.assert_frame_equal(draws, again)
+            other = ke.fixed_mix_draws(directory, eligibility, [2001, 2002], labels, {"x": 10, "y": 10}, purpose=1,
+                                       output=out, n_draws=15, diameter=True)
+            self.assertFalse(np.allclose(other["ke_max"], draws["ke_max"]))
+            with self.assertRaisesRegex(RuntimeError, "no group label"):
+                ke.fixed_mix_draws(directory, eligibility, [2001], labels.iloc[1:], {"x": 6, "y": 14}, purpose=1,
+                                   n_draws=2)
+
+    def test_draw_diameters_use_the_annual_draws(self):
+        with TemporaryDirectory() as directory:
+            eligibility = fake_embeddings(directory, n=1200, dim=3)   # 1,080 eligible, above the 1,000-paper draw
+            frame = ke.draw_diameters(directory, eligibility, [2001], n_draws=3)
+            annual = ke.field_draws(directory, eligibility, [2001], n_draws=3, l2=False)
+            np.testing.assert_allclose(frame["ke_max"], annual["ke_max"])
+            self.assertTrue((frame["diameter"] >= frame["ke_max"]).all())
+
+
 if __name__ == "__main__":
     unittest.main()

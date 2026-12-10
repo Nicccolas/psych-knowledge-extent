@@ -65,6 +65,37 @@ def fit_themes(X, k=7, seed=SEED, n_init=10):
     return model.labels_, model
 
 
+def cached_kmeans(X, ids, fits, output=None, n_init=10):
+    """Labels of several k-means fits (each `fits` item is (k, random_state)) on the same rows, as a DataFrame
+    indexed by `ids` with one column per fit ("k7_s20261210"). With `output` (a parquet path), the labels are
+    saved with a .json of the settings and reused only for the same rows, vectors and fits."""
+    import hashlib
+    import json
+    import sklearn
+
+    ids = pd.Index(np.asarray(ids, dtype=str), name="openalex_id")
+    columns = [f"k{k}_s{seed}" for k, seed in fits]
+    config = {"fits": columns, "n_init": n_init, "rows": len(ids),
+              "ids_sha256": hashlib.sha256("\n".join(ids).encode()).hexdigest(),
+              "vectors_sha256": hashlib.sha256(np.ascontiguousarray(X, dtype=np.float32).tobytes()).hexdigest(),
+              "sklearn": sklearn.__version__}
+    if output is not None:
+        output = Path(output)
+        meta = output.with_suffix(".json")
+        if output.exists() and meta.exists() and json.loads(meta.read_text())["config"] == config:
+            return pd.read_parquet(output)
+    labels = pd.DataFrame(index=ids)
+    for (k, seed), column in zip(fits, columns):
+        labels[column] = fit_themes(X, k=k, seed=seed, n_init=n_init)[0].astype(np.int16)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        labels.to_parquet(output)
+        meta.write_text(json.dumps({"script": "src/theme_mix.py", "config": config,
+                                    "model": "sklearn.cluster.KMeans(n_clusters=k, n_init=n_init, random_state=seed) "
+                                             "on raw vectors"}, indent=2) + "\n")
+    return labels
+
+
 def window_of(years, start=2001, width=3):
     """Window label per year, e.g. 2001 -> '2001–03' for 3-year windows starting in 2001."""
     years = np.asarray(years, dtype=int)
