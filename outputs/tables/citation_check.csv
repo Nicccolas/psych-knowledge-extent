@@ -1,0 +1,7 @@
+measure,"SPECTER2, all papers","SciBERT, all papers","SPECTER2, English abstracts","SciBERT, English abstracts"
+KE (max),-1.4%,+1.3%,-1.3%,+12.3%
+95th-percentile distance,-3.9%,+29.1%,-3.7%,-9.3%
+median distance to the centre,-5.3%,-6.5%,-5.1%,-7.7%
+drift ÷ typical distance,+0.190,+0.269,+0.188,+0.298
+effective dimensions,-11.9%,-33.6%,-13.2%,-3.5%
+share of crowded papers,+0.126,+0.163,+0.132,+0.156
