@@ -123,11 +123,11 @@ def finished(output, year, ids, hidden_size, metadata):
     return shape == (len(ids), hidden_size) and np.array_equal(saved, ids)
 
 
-def embed_year(model, tokenizer, papers, batch_size):
+def embed_year(model, tokenizer, papers, batch_size, pooling="cls"):
     texts = [embeddings.input_text(title, abstract, tokenizer.sep_token)
              for title, abstract in zip(papers["title"], papers["abstract"])]
     n_tokens = embeddings.token_counts(tokenizer, texts)
-    vectors = embeddings.encode(model, tokenizer, texts, batch_size=batch_size)
+    vectors = embeddings.encode(model, tokenizer, texts, batch_size=batch_size, pooling=pooling)
     return vectors, n_tokens
 
 
@@ -213,7 +213,7 @@ def main(argv=None):
             print(f"{year}: already done, skipped")
             continue
         start = time.perf_counter()
-        vectors, n_tokens = embed_year(model, tokenizer, papers, args.batch_size)
+        vectors, n_tokens = embed_year(model, tokenizer, papers, args.batch_size, info.get("pooling", "cls"))
         seconds = time.perf_counter() - start
         save_year(args.output, year, ids, vectors, n_tokens)
         report = year_report(year, papers, vectors, n_tokens, seconds)

@@ -65,6 +65,27 @@ class EmbeddingTests(unittest.TestCase):
         vectors = embeddings.encode(FakeModel(), FakeTokenizer(), [long_text, "short"])
         self.assertEqual(vectors[:, 0].tolist(), [embeddings.MAX_TOKENS, 3])
 
+    def test_mean_pooling_averages_unpadded_positions(self):
+        texts = ["a b", "a b c d e f"]  # 4 and 8 tokens with [CLS] and [SEP]; batched together, so one is padded
+        vectors = embeddings.encode(PositionModel(), FakeTokenizer(), texts, batch_size=2, pooling="mean")
+        self.assertEqual(vectors[:, 0].tolist(), [1.5, 3.5])  # mean of positions 0..3 and 0..7
+        cls = embeddings.encode(PositionModel(), FakeTokenizer(), texts, batch_size=2)
+        self.assertEqual(cls[:, 0].tolist(), [0.0, 0.0])
+
+    def test_pooling_choice(self):
+        self.assertEqual(embeddings.pooling("scibert"), "mean")
+        self.assertEqual(embeddings.pooling("specter2_proximity"), "cls")
+        with self.assertRaisesRegex(ValueError, "unknown pooling"):
+            embeddings.encode(FakeModel(), FakeTokenizer(), ["a"], pooling="max")
+
+
+class PositionModel(FakeModel):
+    """Each hidden state is its position in the sequence, so [CLS] is 0 and padding is large."""
+
+    def __call__(self, input_ids, attention_mask):
+        positions = torch.arange(input_ids.shape[1], dtype=torch.float32)
+        return SimpleNamespace(last_hidden_state=positions[None, :, None].expand(input_ids.shape[0], -1, 3))
+
 
 if __name__ == "__main__":
     unittest.main()

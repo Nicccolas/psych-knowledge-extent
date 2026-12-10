@@ -1,7 +1,9 @@
 """Embed paper titles and abstracts with one fixed setup: input format, 512-token truncation, CLS output.
 
 Used by the Week 2 model check and by the full embedding run, so both see exactly the same
-inputs and outputs (decision log, 2026-10-26).
+inputs and outputs (decision log, 2026-10-26). SciBERT, used only for the citation-training check
+(decision log, 2026-12-10), is mean-pooled, because its [CLS] token was never trained as a
+document vector; every other model keeps the [CLS] output.
 """
 from pathlib import Path
 
@@ -14,7 +16,14 @@ MODELS = {
     "specter2_proximity": ("allenai/specter2_base", "allenai/specter2"),
     "specter2_base": ("allenai/specter2_base", None),
     "bge_base": ("BAAI/bge-base-en-v1.5", None),
+    "scibert": ("allenai/scibert_scivocab_uncased", None),
 }
+POOLING = {"scibert": "mean"}  # every other model uses the [CLS] vector
+
+
+def pooling(name):
+    """'cls' or 'mean' for one of MODELS."""
+    return POOLING.get(name, "cls")
 
 
 def input_text(title, abstract, sep):
@@ -58,13 +67,19 @@ def load(name, device=None):
             "adapter_revision": cached_revision(adapter, "adapter_config.json") if adapter else None,
             "device": device, "max_tokens": MAX_TOKENS,
             "input": "title + sep_token + abstract", "output": "CLS token, raw (not normalized)"}
+    if pooling(name) == "mean":  # only added for mean-pooled models, so earlier runs' metadata still match
+        info["pooling"] = "mean"
+        info["output"] = "mean of the last hidden states over the attention mask, raw (not normalized)"
     return model, tokenizer, info
 
 
-def encode(model, tokenizer, texts, batch_size=32):
-    """CLS vectors (float32) in input order. Batches group inputs of similar length for speed."""
+def encode(model, tokenizer, texts, batch_size=32, pooling="cls"):
+    """Document vectors (float32) in input order: the [CLS] vector, or with pooling='mean' the mean of
+    the last hidden states over the attention mask. Batches group inputs of similar length for speed."""
     import torch
 
+    if pooling not in ("cls", "mean"):
+        raise ValueError(f"unknown pooling {pooling!r}")
     device = next(model.parameters()).device
     lengths = token_counts(tokenizer, texts)
     order = np.argsort(-np.minimum(lengths, MAX_TOKENS), kind="stable")
@@ -74,5 +89,11 @@ def encode(model, tokenizer, texts, batch_size=32):
             rows = order[start:start + batch_size]
             batch = tokenizer([texts[i] for i in rows], padding=True, truncation=True,
                               max_length=MAX_TOKENS, return_tensors="pt").to(device)
-            vectors[rows] = model(**batch).last_hidden_state[:, 0, :].float().cpu().numpy()
+            hidden = model(**batch).last_hidden_state
+            if pooling == "mean":
+                mask = batch["attention_mask"].unsqueeze(-1).to(hidden.dtype)
+                pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)
+            else:
+                pooled = hidden[:, 0, :]
+            vectors[rows] = pooled.float().cpu().numpy()
     return vectors
